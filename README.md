@@ -35,6 +35,8 @@ Pinch with two fingers to zoom in, up to about six times, and slide those finger
 
 In the module screen, each deck can be **Square**, **Wide**, or **Tall**. Wide is twice as wide as it is tall. Tall is twice as tall as it is wide. Equipment stays at the same fraction of the deck, so nothing jumps to a new place.
 
+Select a tag to change its footprint. Drag a corner or an edge to stretch it, or open **Edit** and type the width and height as a percent of the deck. **Rotate 90°** swaps the two sides. A vessel can use a round footprint. The size is part of the tag, so a tower that spans several decks has the same footprint on each of them. A very small footprint shows the icon.
+
 ## When the app updates
 
 Open the home-screen icon while you are online. Unit Mapper looks for a new version as it opens. If the screen still looks like the old one, close the app from the app switcher (swipe it away) and open the icon again. The next open uses the new version. Your tags, photos, and decks stay on the phone.
@@ -93,4 +95,4 @@ npm run build
 npm test
 ```
 
-`npm test` runs the app in a phone-sized browser (390×844), including add, move, edit, delete, deck spans, search, photos, offline reload, and export then import.
+`npm test` runs the app in a phone-sized browser (390×844), including add, move, edit, delete, deck spans, zoom, resizing a footprint, search, photos, offline reload, and export then import. Old backups that have no size still load.

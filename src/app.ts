@@ -48,6 +48,17 @@ import {
   type ViewState,
 } from './types';
 import {
+  edgesOf,
+  footprintFractions,
+  hasCustomFootprint,
+  iconFractions,
+  isRoundFootprint,
+  resizeByHandle,
+  rotateFootprint,
+  showFilledFootprint,
+  type HandleName,
+} from './footprint';
+import {
   CROWDED_COUNT,
   clientToFraction,
   clampView,
@@ -319,28 +330,203 @@ function makeMarker(
   const meta = typeMeta(item.type);
   const pass = isPassthrough(module, item, deckId);
   const badge = rangeBadge(module, item);
-  const node = opts.interactive ? document.createElement('button') : document.createElement('div');
+  const node = document.createElement('div');
   node.className = `marker shape-${item.type}${pass ? ' is-passthrough' : ''}${
     opts.interactive && state.selectedId === item.id ? ' is-selected' : ''
   }${opts.highlightId === item.id ? ' is-highlight' : ''}`;
-  if (node instanceof HTMLButtonElement) node.type = 'button';
-  node.style.left = `${item.x * 100}%`;
-  node.style.top = `${item.y * 100}%`;
+  if (opts.interactive) {
+    node.setAttribute('role', 'button');
+    node.tabIndex = 0;
+  }
   node.style.setProperty('--c', meta.color);
+  node.dataset.id = item.id;
   node.dataset.tag = item.tag;
-  node.dataset.x = String(item.x);
-  node.dataset.y = String(item.y);
   node.dataset.passthrough = pass ? '1' : '0';
   const through = pass ? ` Passes through ${rangeLabel(module, item)}.` : '';
   node.setAttribute('aria-label', `${item.tag}. ${meta.label}.${through} Press and hold to move.`);
+  const foot = el('span', { class: 'foot' });
   const icon = el('span', { class: `tile shape-${item.type}` });
   icon.style.setProperty('--c', meta.color);
   icon.style.setProperty('--ink', meta.ink);
   icon.append(iconSpan(item.type));
-  node.append(icon, el('span', { class: 'marker-label', text: item.tag }));
+  foot.append(icon, el('span', { class: 'marker-label', text: item.tag }));
+  node.append(foot);
   if (pass && badge) node.append(el('span', { class: 'marker-badge', text: badge }));
-  if (node instanceof HTMLButtonElement) bindMarker(node, item.id);
+  if (opts.interactive && state.selectedId === item.id) appendHandles(node, item.id);
+  layoutMarker(node, item);
+  if (opts.interactive) bindMarker(node, item.id);
   return node;
+}
+
+function appendHandles(node: HTMLElement, itemId: string): void {
+  for (const name of ['n', 's', 'e', 'w', 'nw', 'ne', 'sw', 'se'] as const) {
+    const handle = el('button', {
+      class: `handle handle-${name}`,
+      attrs: { type: 'button', 'aria-label': `Resize ${name}`, 'data-handle': name },
+    });
+    bindHandle(handle, itemId, name);
+    node.append(handle);
+  }
+  const rotate = el('button', {
+    class: 'handle handle-rotate',
+    text: '↻',
+    attrs: { type: 'button', 'aria-label': 'Rotate 90 degrees' },
+  });
+  rotate.addEventListener('pointerdown', (ev) => {
+    ev.preventDefault();
+    ev.stopPropagation();
+  });
+  rotate.addEventListener('click', (ev) => {
+    ev.preventDefault();
+    ev.stopPropagation();
+    rotateEquipment(itemId);
+  });
+  node.append(rotate);
+}
+
+/** Show or hide handles without replacing the marker, so a press already on it can still drag. */
+function paintSelection(): void {
+  const world = document.getElementById('map-world');
+  if (!world) {
+    render();
+    return;
+  }
+  for (const node of world.querySelectorAll<HTMLElement>(':scope > .marker')) {
+    const id = node.dataset.id;
+    if (!id) continue;
+    const selected = state.selectedId === id;
+    node.classList.toggle('is-selected', selected);
+    for (const handle of node.querySelectorAll('.handle')) handle.remove();
+    if (selected) appendHandles(node, id);
+  }
+  applyZoom();
+  void renderDetail();
+}
+
+function layoutMarker(node: HTMLElement, item: Equipment): void {
+  const plot = document.getElementById('map-plot');
+  const zoom = currentMapView().scale;
+  const plotW = plot?.clientWidth || 300;
+  const plotH = plot?.clientHeight || 300;
+  const filled = showFilledFootprint(item, plotW, plotH, zoom);
+  const fractions = footprintFractions(item, plotW, plotH);
+  node.classList.toggle('is-footprint', filled);
+  node.classList.toggle('is-round', filled && isRoundFootprint(item));
+  node.dataset.footprint = filled ? 'shape' : 'icon';
+  node.dataset.x = String(item.x);
+  node.dataset.y = String(item.y);
+  if (hasCustomFootprint(item)) {
+    node.dataset.w = String(item.w);
+    node.dataset.h = String(item.h);
+  } else {
+    delete node.dataset.w;
+    delete node.dataset.h;
+  }
+  node.style.left = `${item.x * 100}%`;
+  node.style.top = `${item.y * 100}%`;
+  if (filled) {
+    node.style.width = `${fractions.w * 100}%`;
+    node.style.height = `${fractions.h * 100}%`;
+  } else {
+    const px = item.type === 'exchanger' ? ['58px', '40px'] : ['46px', '46px'];
+    node.style.width = px[0];
+    node.style.height = px[1];
+  }
+}
+
+function bindHandle(button: HTMLButtonElement, itemId: string, handle: HandleName): void {
+  let active = false;
+  let startEdges = edgesOf(0.5, 0.5, 0.1, 0.1);
+  let origin = { x: 0.5, y: 0.5, w: 0.1, h: 0.1 };
+
+  const cancel = () => {
+    if (!active) return;
+    active = false;
+    const item = state.equipment.find((entry) => entry.id === itemId);
+    if (!item) return;
+    item.x = origin.x;
+    item.y = origin.y;
+    item.w = origin.w;
+    item.h = origin.h;
+    const node = button.closest<HTMLElement>('.marker');
+    if (node) layoutMarker(node, item);
+    applyZoom();
+  };
+  cancelDrag.add(cancel);
+
+  button.addEventListener('pointerdown', (ev) => {
+    if (ev.button !== 0 || state.pinching) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    const item = state.equipment.find((entry) => entry.id === itemId);
+    const plot = document.getElementById('map-plot');
+    if (!item || !plot) return;
+    if (!hasCustomFootprint(item)) {
+      const icon = iconFractions(plot.clientWidth, plot.clientHeight, item.type);
+      item.w = icon.w;
+      item.h = icon.h;
+    }
+    origin = { x: item.x, y: item.y, w: item.w ?? 0.1, h: item.h ?? 0.1 };
+    startEdges = edgesOf(item.x, item.y, origin.w, origin.h);
+    active = true;
+    try {
+      button.setPointerCapture(ev.pointerId);
+    } catch {
+      /* Capture can fail if the pointer already ended. */
+    }
+  });
+
+  button.addEventListener('pointermove', (ev) => {
+    if (!active || state.pinching) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    const spot = fractionFromClient(ev.clientX, ev.clientY);
+    const item = state.equipment.find((entry) => entry.id === itemId);
+    if (!spot || !item) return;
+    const next = resizeByHandle(startEdges, handle, spot.x, spot.y);
+    item.x = next.x;
+    item.y = next.y;
+    item.w = next.w;
+    item.h = next.h;
+    const node = button.closest<HTMLElement>('.marker');
+    if (node) layoutMarker(node, item);
+    applyZoom();
+  });
+
+  const finish = (ev: PointerEvent) => {
+    ev.stopPropagation();
+    if (!active) return;
+    active = false;
+    const item = state.equipment.find((entry) => entry.id === itemId);
+    if (!item) return;
+    item.updatedAt = Date.now();
+    void putEquipment(item).then(() => {
+      window.setTimeout(() => render(), 0);
+    });
+  };
+  button.addEventListener('pointerup', finish);
+  button.addEventListener('pointercancel', (ev) => {
+    ev.stopPropagation();
+    cancel();
+  });
+}
+
+function rotateEquipment(id: string): void {
+  const item = state.equipment.find((entry) => entry.id === id);
+  const plot = document.getElementById('map-plot');
+  if (!item || !plot) return;
+  if (!hasCustomFootprint(item)) {
+    const icon = iconFractions(plot.clientWidth, plot.clientHeight, item.type);
+    item.w = icon.w;
+    item.h = icon.h;
+  }
+  const next = rotateFootprint(item.w ?? 0.1, item.h ?? 0.1, item.x, item.y);
+  item.w = next.w;
+  item.h = next.h;
+  item.x = next.x;
+  item.y = next.y;
+  item.updatedAt = Date.now();
+  void putEquipment(item).then(() => render());
 }
 
 function ghostMarker(x: number, y: number, type: EquipmentType | ''): HTMLElement {
@@ -355,7 +541,7 @@ function ghostMarker(x: number, y: number, type: EquipmentType | ''): HTMLElemen
   return node;
 }
 
-function bindMarker(btn: HTMLButtonElement, itemId: string): void {
+function bindMarker(btn: HTMLElement, itemId: string): void {
   let timer = 0;
   let startX = 0;
   let startY = 0;
@@ -365,6 +551,8 @@ function bindMarker(btn: HTMLButtonElement, itemId: string): void {
   let pointerId = -1;
   let dragOriginX = 0;
   let dragOriginY = 0;
+  let grabDx = 0;
+  let grabDy = 0;
 
   const clearTimer = () => {
     if (timer) window.clearTimeout(timer);
@@ -409,6 +597,9 @@ function bindMarker(btn: HTMLButtonElement, itemId: string): void {
     const item = state.equipment.find((entry) => entry.id === itemId);
     dragOriginX = item?.x ?? 0;
     dragOriginY = item?.y ?? 0;
+    const grab = fractionFromClient(ev.clientX, ev.clientY);
+    grabDx = item && grab ? item.x - grab.x : 0;
+    grabDy = item && grab ? item.y - grab.y : 0;
     clearTimer();
     timer = window.setTimeout(() => {
       if (state.pinching) return;
@@ -438,12 +629,11 @@ function bindMarker(btn: HTMLButtonElement, itemId: string): void {
     const spot = fractionFromClient(ev.clientX, ev.clientY);
     const item = state.equipment.find((entry) => entry.id === itemId);
     if (!spot || !item) return;
-    item.x = clamp(spot.x, 0.04, 0.96);
-    item.y = clamp(spot.y, 0.04, 0.96);
-    btn.style.left = `${item.x * 100}%`;
-    btn.style.top = `${item.y * 100}%`;
-    btn.dataset.x = String(item.x);
-    btn.dataset.y = String(item.y);
+    const plot = document.getElementById('map-plot');
+    const fractions = footprintFractions(item, plot?.clientWidth || 300, plot?.clientHeight || 300);
+    item.x = clamp(spot.x + grabDx, fractions.w / 2, 1 - fractions.w / 2);
+    item.y = clamp(spot.y + grabDy, fractions.h / 2, 1 - fractions.h / 2);
+    layoutMarker(btn, item);
   });
 
   const finish = (ev: PointerEvent) => {
@@ -473,7 +663,9 @@ function bindMarker(btn: HTMLButtonElement, itemId: string): void {
     state.placing = false;
     state.selectedId = state.selectedId === itemId ? null : itemId;
     void saveView();
-    window.setTimeout(() => render(), 0);
+    // Update handles and the card in place. Replacing the marker would drop
+    // a press-and-hold that already started on this tag.
+    paintSelection();
   };
 
   btn.addEventListener('pointerup', finish);
@@ -1061,6 +1253,32 @@ function fillEquipment(panel: HTMLElement, sheet: Extract<Sheet, { kind: 'equipm
   noteField.append(note);
   form.append(descField, noteField);
 
+  const plotSize = document.getElementById('map-plot');
+  const editing = sheet.mode === 'edit' ? state.equipment.find((entry) => entry.id === sheet.id) : undefined;
+  const baseFoot = iconFractions(plotSize?.clientWidth || 300, plotSize?.clientHeight || 300, editing?.type ?? 'pump');
+  const startW = Math.round(((editing && hasCustomFootprint(editing) ? editing.w ?? baseFoot.w : baseFoot.w) * 1000)) / 10;
+  const startH = Math.round(((editing && hasCustomFootprint(editing) ? editing.h ?? baseFoot.h : baseFoot.h) * 1000)) / 10;
+  const startRound = editing ? isRoundFootprint(editing) : false;
+  form.append(el('p', { class: 'section-label', text: 'Footprint' }));
+  form.append(el('p', { class: 'help', text: 'Percent of this deck. A long exchanger or a big drum can be wider or taller than the icon. The same size is used on every deck the tag spans.' }));
+  const widthInput = percentField('Width', startW);
+  const heightInput = percentField('Height', startH);
+  const roundLabel = el('label', { class: 'switch' });
+  const roundInput = el('input', { attrs: { type: 'checkbox', id: 'foot-round' } }) as HTMLInputElement;
+  roundInput.checked = startRound;
+  roundLabel.append(roundInput, el('span', { text: 'Round footprint' }));
+  const rotateBtn = el('button', {
+    class: 'btn-ghost wide-btn',
+    text: 'Rotate 90°',
+    attrs: { type: 'button', 'aria-label': 'Rotate 90 degrees' },
+  });
+  rotateBtn.addEventListener('click', () => {
+    const swap = widthInput.input.value;
+    widthInput.input.value = heightInput.input.value;
+    heightInput.input.value = swap;
+  });
+  form.append(widthInput.field, heightInput.field, roundLabel, rotateBtn);
+
   const actions = el('div', { class: 'sheet-actions' });
   const save = el('button', { class: 'btn-primary', text: 'Save', attrs: { type: 'submit' } });
   const cancel = el('button', { class: 'btn-ghost', text: 'Cancel', attrs: { type: 'button' } });
@@ -1072,6 +1290,13 @@ function fillEquipment(panel: HTMLElement, sheet: Extract<Sheet, { kind: 'equipm
     const type = types.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.dataset.type ?? '';
     const chosenStart = from.querySelector<HTMLElement>('[aria-checked="true"]')?.dataset.deckId ?? sheet.primaryDeckId;
     const chosenEnd = through.querySelector<HTMLElement>('[aria-checked="true"]')?.dataset.deckId ?? sheet.primaryDeckId;
+    const widthPct = Number(widthInput.input.value);
+    const heightPct = Number(heightInput.input.value);
+    const round = roundInput.checked;
+    const footprintChanged = Math.abs(widthPct - startW) > 0.4 || Math.abs(heightPct - startH) > 0.4 || round !== startRound;
+    const footprint = footprintChanged || (editing && hasCustomFootprint(editing))
+      ? { w: clamp(widthPct / 100, 0.025, 0.96), h: clamp(heightPct / 100, 0.025, 0.96), round }
+      : undefined;
     if (!tag.value.trim()) {
       error.textContent = 'Add a tag, like P-301A.';
       error.hidden = false;
@@ -1092,6 +1317,7 @@ function fillEquipment(panel: HTMLElement, sheet: Extract<Sheet, { kind: 'equipm
       spans: toggle.checked,
       spanStartId: chosenStart,
       spanEndId: chosenEnd,
+      footprint,
     }).catch(() => {
       save.removeAttribute('disabled');
       error.textContent = 'Could not save that change.';
@@ -1270,6 +1496,19 @@ function actionButton(text: string, className: string, onClick: () => void): HTM
   return button;
 }
 
+function percentField(label: string, value: number): { field: HTMLElement; input: HTMLInputElement } {
+  const field = el('label', { class: 'field' });
+  field.append(el('span', { text: `${label} (%)` }));
+  const input = el('input', { attrs: { type: 'number', min: '3', max: '96', step: '1', 'aria-label': label } }) as HTMLInputElement;
+  input.value = String(Math.round(value));
+  const slider = el('input', { attrs: { type: 'range', min: '3', max: '96', step: '1', 'aria-label': `${label} slider` } }) as HTMLInputElement;
+  slider.value = input.value;
+  input.addEventListener('input', () => { slider.value = input.value; });
+  slider.addEventListener('input', () => { input.value = slider.value; });
+  field.append(input, slider);
+  return { field, input };
+}
+
 function smallButton(label: string, text: string, onClick: () => void): HTMLButtonElement {
   const button = el('button', { text, attrs: { type: 'button', 'aria-label': label } });
   button.addEventListener('click', onClick);
@@ -1359,7 +1598,16 @@ function openEdit(item: Equipment): void {
 
 async function commitEquipment(
   sheet: Extract<Sheet, { kind: 'equipment' }>,
-  fields: { tag: string; type: EquipmentType; description: string; note: string; spans: boolean; spanStartId: string; spanEndId: string },
+  fields: {
+    tag: string;
+    type: EquipmentType;
+    description: string;
+    note: string;
+    spans: boolean;
+    spanStartId: string;
+    spanEndId: string;
+    footprint?: { w: number; h: number; round: boolean };
+  },
 ): Promise<void> {
   const module = currentModule();
   if (!module) return;
@@ -1379,6 +1627,7 @@ async function commitEquipment(
       note: fields.note,
       x: sheet.x,
       y: sheet.y,
+      ...(fields.footprint ? { w: fields.footprint.w, h: fields.footprint.h, round: fields.footprint.round } : {}),
       photoIds: [],
       createdAt: now,
       updatedAt: now,
@@ -1395,6 +1644,11 @@ async function commitEquipment(
     existing.deckId = resolved.primaryId;
     existing.spanStartDeckId = resolved.startId;
     existing.spanEndDeckId = resolved.endId;
+    if (fields.footprint) {
+      existing.w = fields.footprint.w;
+      existing.h = fields.footprint.h;
+      existing.round = fields.footprint.round;
+    }
     existing.updatedAt = now;
     item = existing;
     await putEquipment(existing);
@@ -1782,10 +2036,19 @@ function applyZoom(): void {
   const crowded = count >= CROWDED_COUNT;
   const screen = markerScreenScale(view.scale, crowded);
   for (const marker of world.querySelectorAll<HTMLElement>('.marker')) {
+    const id = marker.dataset.id;
+    const item = id ? state.equipment.find((entry) => entry.id === id) : undefined;
+    if (item) layoutMarker(marker, item);
     const selected = marker.classList.contains('is-selected') || marker.classList.contains('is-highlight');
     const lift = marker.classList.contains('is-dragging') ? 1.08 : 1;
-    marker.style.transform = `translate(-50%, -50%) scale(${(screen / view.scale) * lift})`;
-    marker.classList.toggle('is-label-hidden', hideMarkerLabel(view.scale, crowded, selected));
+    const footprint = marker.classList.contains('is-footprint');
+    const scale = footprint ? lift : (screen / view.scale) * lift;
+    marker.style.transform = `translate(-50%, -50%) scale(${scale})`;
+    marker.style.setProperty('--inv', footprint ? String(1 / view.scale) : '1');
+    const labelHidden = footprint
+      ? false
+      : hideMarkerLabel(view.scale, crowded, selected);
+    marker.classList.toggle('is-label-hidden', labelHidden);
   }
   const fit = document.getElementById('fit-zoom');
   if (fit) {

@@ -94,6 +94,11 @@ export interface Equipment {
   note: string;
   x: number;
   y: number;
+  /** Width and height as fractions of the deck. Missing means the small icon. */
+  w?: number;
+  h?: number;
+  /** Ellipse footprint. Missing means a circle only for vessels. */
+  round?: boolean;
   photoIds: string[];
   createdAt: number;
   updatedAt: number;

@@ -188,6 +188,23 @@ function readDeck(value: unknown): Deck | null {
   return deck;
 }
 
+function readFootprint(obj: Record<string, unknown>): { w?: number; h?: number; round?: boolean } {
+  const w = readUnitFraction(obj.w);
+  const h = readUnitFraction(obj.h);
+  const footprint: { w?: number; h?: number; round?: boolean } = {};
+  if (w !== undefined && h !== undefined) {
+    footprint.w = w;
+    footprint.h = h;
+  }
+  if (obj.round === true || obj.round === false) footprint.round = obj.round;
+  return footprint;
+}
+
+function readUnitFraction(value: unknown): number | undefined {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0 || value > 1) return undefined;
+  return value;
+}
+
 function readShape(value: unknown): DeckShape | undefined {
   if (value === 'square' || value === 'wide' || value === 'tall') return value;
   return undefined;
@@ -218,6 +235,7 @@ function readEquipment(value: unknown): Equipment | null {
     note: clip(obj.note, 500),
     x: numberOr(obj.x, 0.5),
     y: numberOr(obj.y, 0.5),
+    ...readFootprint(obj),
     photoIds: Array.isArray(obj.photoIds) ? obj.photoIds.filter((id): id is string => typeof id === 'string') : [],
     createdAt: numberOr(obj.createdAt, 0),
     updatedAt: numberOr(obj.updatedAt, now),

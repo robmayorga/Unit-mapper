@@ -122,7 +122,7 @@ test('operator can map a unit, span decks, search, and round-trip a backup', asy
     const passing = marker(page, 'C-101');
     await expect(passing).toHaveAttribute('data-passthrough', '1');
     await expect(passing.locator('.marker-badge')).toHaveText(`G${dash}D3`);
-    await passing.click();
+    await selectMarker(page, 'C-101');
     await expect(page.locator('#detail-span')).toHaveText(`Passes through ${dot} Grade${dash}Deck 3`);
     await expect(page.locator('#detail-tag')).toHaveText('C-101');
 
@@ -151,12 +151,12 @@ test('operator can map a unit, span decks, search, and round-trip a backup', asy
 
   await test.step('editing or moving the column updates every deck', async () => {
     await page.getByRole('tab', { name: 'Deck 1', exact: true }).click();
-    await marker(page, 'C-101').click();
+    await selectMarker(page, 'C-101');
     await page.getByRole('button', { name: 'Edit', exact: true }).click();
     await page.getByLabel('Description').fill('Fractionator column A');
     await page.getByRole('button', { name: 'Save', exact: true }).click();
     await page.getByRole('tab', { name: 'Grade', exact: true }).click();
-    await marker(page, 'C-101').click();
+    await selectMarker(page, 'C-101');
     await expect(page.locator('#detail-desc')).toHaveText('Fractionator column A');
   });
 
@@ -200,7 +200,7 @@ test('operator can map a unit, span decks, search, and round-trip a backup', asy
 
   await test.step('edit a pump, attach a resized photo, and shoot the main screens', async () => {
     await page.getByRole('tab', { name: 'Deck 2 (Mezzanine)' }).click();
-    await marker(page, 'P-301A').click();
+    await selectMarker(page, 'P-301A');
     await expect(page.locator('#detail-zone')).toContainText('NE corner');
     await page.getByRole('button', { name: 'Edit', exact: true }).click();
     await page.getByLabel('Description').fill('Feed pump A');
@@ -277,7 +277,7 @@ test('operator can map a unit, span decks, search, and round-trip a backup', asy
     await page.getByRole('button', { name: 'Back to map' }).click();
 
     await page.getByRole('tab', { name: 'Deck 1', exact: true }).click();
-    await marker(page, 'C-101').click();
+    await selectMarker(page, 'C-101');
     await expect(page.locator('#detail-span')).toContainText('Passes through');
     await page.screenshot({ path: join(artifacts, 'passes-through.png'), animations: 'disabled' });
   });
@@ -299,7 +299,7 @@ test('operator can map a unit, span decks, search, and round-trip a backup', asy
     await expect(marker(page, 'C-101')).toHaveAttribute('data-passthrough', '0');
 
     await page.getByRole('tab', { name: 'Deck 2 (Mezzanine)' }).click();
-    await marker(page, 'P-301A').click();
+    await selectMarker(page, 'P-301A');
     await dragMarker(page, 'P-301A', 0.5, 0.5);
     await expect(page.locator('#detail-zone')).toContainText('Center');
     const pumpX = await marker(page, 'P-301A').getAttribute('data-x');
@@ -365,14 +365,14 @@ test('operator can map a unit, span decks, search, and round-trip a backup', asy
     await expect(marker(page, 'TEMP-9')).toHaveCount(0);
     await expect(marker(page, 'C-101')).toHaveAttribute('data-passthrough', '1');
     await expect(marker(page, 'C-101').locator('.marker-badge')).toHaveText(`G${dash}D3`);
-    await marker(page, 'P-301A').click();
+    await selectMarker(page, 'P-301A');
     await expect(page.locator('.detail img')).toBeVisible();
     await expect(page.locator('#detail-desc')).toHaveText('Feed pump A');
   });
 
   await test.step('extend the column to the roof, then remove that deck', async () => {
     await page.getByRole('tab', { name: 'Grade', exact: true }).click();
-    await marker(page, 'C-101').click();
+    await selectMarker(page, 'C-101');
     await page.getByRole('button', { name: 'Edit', exact: true }).click();
     await page.getByRole('radio', { name: 'Through Roof' }).click();
     await page.getByRole('button', { name: 'Save', exact: true }).click();
@@ -392,13 +392,13 @@ test('operator can map a unit, span decks, search, and round-trip a backup', asy
 
   await test.step('delete equipment and a module', async () => {
     await page.getByRole('tab', { name: 'Deck 2 (Mezzanine)' }).click();
-    await marker(page, 'ST-1').click();
+    await selectMarker(page, 'ST-1');
     await page.getByRole('button', { name: 'Delete', exact: true }).click();
     await page.getByRole('button', { name: 'Delete item' }).click();
     await expect(marker(page, 'ST-1')).toHaveCount(0);
 
     await page.getByRole('tab', { name: 'Deck 1', exact: true }).click();
-    await marker(page, 'C-101').click();
+    await selectMarker(page, 'C-101');
     await page.getByRole('button', { name: 'Delete', exact: true }).click();
     await expect(page.getByRole('dialog')).toContainText(`Grade${dash}Deck 3`);
     await page.getByRole('button', { name: 'Delete item' }).click();
@@ -435,6 +435,15 @@ test('operator can map a unit, span decks, search, and round-trip a backup', asy
 
 function marker(page: Page, tag: string): Locator {
   return page.locator(`#map-plot .marker[data-tag="${tag}"]`);
+}
+
+/** Open a tag's card. A second tap on the open tag closes it, so don't tap again when it is already open. */
+async function selectMarker(page: Page, tag: string): Promise<void> {
+  const open = (await page.locator('#detail-tag').count()) > 0
+    ? await page.locator('#detail-tag').textContent()
+    : '';
+  if (open !== tag) await marker(page, tag).click();
+  await expect(page.locator('#detail-tag')).toHaveText(tag);
 }
 
 async function openModules(page: Page): Promise<void> {

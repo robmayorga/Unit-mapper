@@ -17,7 +17,7 @@ export default defineConfig({
   projects: [
     {
       name: 'app',
-      testMatch: /(?:unit-mapper|map-view)\.spec\.ts/,
+      testMatch: /(?:unit-mapper|map-view|footprint)\.spec\.ts/,
       use: { baseURL: 'http://127.0.0.1:5173' },
     },
     {
