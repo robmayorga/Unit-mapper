@@ -33,6 +33,8 @@ import {
   EQUIPMENT_TYPES,
   clamp,
   createModule,
+  deckAspect,
+  deckShape,
   sortModules,
   sortedDecks,
   typeMeta,
@@ -45,6 +47,16 @@ import {
   type Persisted,
   type ViewState,
 } from './types';
+import {
+  CROWDED_COUNT,
+  clientToFraction,
+  clampView,
+  fittedView,
+  hideMarkerLabel,
+  markerScreenScale,
+  viewForPinch,
+  type MapView,
+} from './viewport';
 
 type Sheet =
   | { kind: 'modules' }
@@ -73,6 +85,7 @@ interface AppState {
   photoTargetId: string | null;
   readyBackup: string | null;
   photoBlobs: Map<string, Blob>;
+  pinching: boolean;
 }
 
 const state: AppState = {
@@ -91,7 +104,12 @@ const state: AppState = {
   photoTargetId: null,
   readyBackup: null,
   photoBlobs: new Map(),
+  pinching: false,
 };
+
+const deckViews = new Map<string, MapView>();
+const cancelDrag = new Set<() => void>();
+let ignorePlaceUntil = 0;
 
 let renderedSheet: Sheet | null = null;
 let detailGen = 0;
@@ -165,9 +183,12 @@ function moduleOf(item: Equipment): Module | undefined {
   return state.modules.find((module) => module.id === item.moduleId);
 }
 
-async function saveView(): Promise<void> {
+let viewWrite: Promise<void> = Promise.resolve();
+
+function saveView(): Promise<void> {
   const view: ViewState = { moduleId: state.moduleId, deckId: state.deckId, selectedId: state.selectedId };
-  await putMeta('view', view);
+  viewWrite = viewWrite.then(() => putMeta('view', view), () => putMeta('view', view));
+  return viewWrite;
 }
 
 function render(): void {
@@ -211,6 +232,7 @@ function renderMap(): void {
   renderDock();
   const card = must('map-card');
   card.classList.toggle('is-placing', state.placing);
+  card.dataset.shape = deckShape(deck);
 }
 
 function renderDecks(module: Module | null): void {
@@ -258,6 +280,7 @@ function renderDock(): void {
 function renderMarkers(): void {
   const plot = must('map-plot');
   const empty = must('map-empty');
+  cancelDrag.clear();
   plot.replaceChildren();
   const module = currentModule();
   const deck = currentDeck();
@@ -267,8 +290,11 @@ function renderMarkers(): void {
   }
   const items = itemsOn(module, deck.id);
   empty.hidden = items.length > 0 || state.placing || Boolean(state.pending);
-  appendMarkers(plot, module, deck.id, items, { interactive: true, highlightId: null });
-  if (state.pending) plot.append(ghostMarker(state.pending.x, state.pending.y, state.pendingType));
+  const world = el('div', { class: 'map-world', attrs: { id: 'map-world' } });
+  appendMarkers(world, module, deck.id, items, { interactive: true, highlightId: null });
+  if (state.pending) world.append(ghostMarker(state.pending.x, state.pending.y, state.pendingType));
+  plot.append(world);
+  applyZoom();
 }
 
 function appendMarkers(
@@ -337,14 +363,41 @@ function bindMarker(btn: HTMLButtonElement, itemId: string): void {
   let moved = false;
   let settled = false;
   let pointerId = -1;
+  let dragOriginX = 0;
+  let dragOriginY = 0;
 
   const clearTimer = () => {
     if (timer) window.clearTimeout(timer);
     timer = 0;
   };
 
+  const cancel = () => {
+    clearTimer();
+    settled = true;
+    if (dragging) {
+      const item = state.equipment.find((entry) => entry.id === itemId);
+      if (item) {
+        item.x = dragOriginX;
+        item.y = dragOriginY;
+        btn.style.left = `${item.x * 100}%`;
+        btn.style.top = `${item.y * 100}%`;
+        btn.dataset.x = String(item.x);
+        btn.dataset.y = String(item.y);
+      }
+    }
+    dragging = false;
+    btn.classList.remove('is-dragging');
+    try {
+      btn.releasePointerCapture(pointerId);
+    } catch {
+      /* Capture may already be gone. */
+    }
+    applyZoom();
+  };
+  cancelDrag.add(cancel);
+
   btn.addEventListener('pointerdown', (ev) => {
-    if (ev.button !== 0) return;
+    if (ev.button !== 0 || state.pinching) return;
     ev.preventDefault();
     ev.stopPropagation();
     settled = false;
@@ -353,10 +406,15 @@ function bindMarker(btn: HTMLButtonElement, itemId: string): void {
     pointerId = ev.pointerId;
     startX = ev.clientX;
     startY = ev.clientY;
+    const item = state.equipment.find((entry) => entry.id === itemId);
+    dragOriginX = item?.x ?? 0;
+    dragOriginY = item?.y ?? 0;
     clearTimer();
     timer = window.setTimeout(() => {
+      if (state.pinching) return;
       dragging = true;
       btn.classList.add('is-dragging');
+      applyZoom();
       try {
         btn.setPointerCapture(pointerId);
       } catch {
@@ -369,7 +427,7 @@ function bindMarker(btn: HTMLButtonElement, itemId: string): void {
   btn.addEventListener('pointermove', (ev) => {
     const dx = ev.clientX - startX;
     const dy = ev.clientY - startY;
-    if (!dragging) {
+    if (!dragging || state.pinching) {
       if (dx * dx + dy * dy > 64) {
         moved = true;
         clearTimer();
@@ -377,18 +435,15 @@ function bindMarker(btn: HTMLButtonElement, itemId: string): void {
       return;
     }
     ev.preventDefault();
-    const plot = document.getElementById('map-plot');
+    const spot = fractionFromClient(ev.clientX, ev.clientY);
     const item = state.equipment.find((entry) => entry.id === itemId);
-    if (!plot || !item) return;
-    const rect = plot.getBoundingClientRect();
-    const x = clamp((ev.clientX - rect.left) / rect.width, 0.04, 0.96);
-    const y = clamp((ev.clientY - rect.top) / rect.height, 0.04, 0.96);
-    item.x = x;
-    item.y = y;
-    btn.style.left = `${x * 100}%`;
-    btn.style.top = `${y * 100}%`;
-    btn.dataset.x = String(x);
-    btn.dataset.y = String(y);
+    if (!spot || !item) return;
+    item.x = clamp(spot.x, 0.04, 0.96);
+    item.y = clamp(spot.y, 0.04, 0.96);
+    btn.style.left = `${item.x * 100}%`;
+    btn.style.top = `${item.y * 100}%`;
+    btn.dataset.x = String(item.x);
+    btn.dataset.y = String(item.y);
   });
 
   const finish = (ev: PointerEvent) => {
@@ -609,6 +664,16 @@ function metaPair(label: string, value: string): HTMLElement {
 
 function miniMap(module: Module, deck: Deck, items: Equipment[], highlightId: string): HTMLElement {
   const card = el('div', { class: 'map-card mini' });
+  const shape = deckShape(deck);
+  const aspect = deckAspect(shape);
+  card.dataset.shape = shape;
+  if (aspect >= 2) {
+    card.style.width = '168px';
+    card.style.height = '84px';
+  } else if (aspect <= 0.5) {
+    card.style.width = '84px';
+    card.style.height = '168px';
+  }
   const compass = el('div', { class: 'compass', attrs: { 'aria-hidden': 'true' } });
   compass.append(el('span', { text: 'N' }), el('span', { class: 'arrow' }));
   card.append(compass);
@@ -617,7 +682,9 @@ function miniMap(module: Module, deck: Deck, items: Equipment[], highlightId: st
     card.append(el('div', { class: `edge ${side}`, text: module.edges[key] }));
   }
   const plot = el('div', { class: 'map-plot' });
-  appendMarkers(plot, module, deck.id, items, { interactive: false, highlightId });
+  const world = el('div', { class: 'map-world' });
+  appendMarkers(world, module, deck.id, items, { interactive: false, highlightId });
+  plot.append(world);
   card.append(plot);
   return card;
 }
@@ -781,6 +848,35 @@ function fillModules(panel: HTMLElement): void {
       const decks = sortedDecks(current);
       up.disabled = decks[0]?.id === deck.id;
       down.disabled = decks[decks.length - 1]?.id === deck.id;
+      const shapes = el('div', { class: 'choice-row', attrs: { role: 'radiogroup', 'aria-label': `Shape of ${deck.name}` } });
+      for (const option of [
+        ['square', 'Square'],
+        ['wide', 'Wide'],
+        ['tall', 'Tall'],
+      ] as const) {
+        const [shapeId, label] = option;
+        const choice = el('button', {
+          class: 'choice',
+          text: label,
+          attrs: {
+            type: 'button',
+            role: 'radio',
+            'aria-checked': deckShape(deck) === shapeId ? 'true' : 'false',
+            'aria-label': `${label} shape for ${deck.name}`,
+          },
+        });
+        choice.addEventListener('click', () => {
+          deck.shape = shapeId;
+          current.updatedAt = Date.now();
+          resetDeckView(deck.id);
+          void putModule(current).then(() => {
+            state.sheet = { kind: 'modules' };
+            render();
+          });
+        });
+        shapes.append(choice);
+      }
+      card.append(shapes);
       const remove = smallButton(`Remove ${deck.name}`, 'Remove', () => openConfirm({
         title: `Remove ${deck.name}?`,
         body: deckRemovalCopy(current, deck),
@@ -1584,12 +1680,19 @@ function bindStatic(): void {
     state.placing = !state.placing;
     render();
   });
+  must('fit-zoom').addEventListener('click', () => {
+    resetDeckView(state.deckId);
+    applyZoom();
+  });
+  bindMapGestures();
   must('map-plot').addEventListener('click', (ev) => {
-    if (!state.placing || ev.target !== must('map-plot')) return;
-    const rect = must('map-plot').getBoundingClientRect();
-    const x = clamp(ev.clientX - rect.left, 0, rect.width) / rect.width;
-    const y = clamp(ev.clientY - rect.top, 0, rect.height) / rect.height;
-    openCreate(clamp(x, 0.04, 0.96), clamp(y, 0.04, 0.96));
+    if (!state.placing || Date.now() < ignorePlaceUntil) return;
+    const target = ev.target;
+    const world = document.getElementById('map-world');
+    if (target !== must('map-plot') && target !== world) return;
+    const spot = fractionFromClient(ev.clientX, ev.clientY);
+    if (!spot) return;
+    openCreate(clamp(spot.x, 0.04, 0.96), clamp(spot.y, 0.04, 0.96));
   });
   for (const id of ['file-camera', 'file-library'] as const) {
     mustInput(id).addEventListener('change', () => {
@@ -1631,10 +1734,141 @@ function fitMap(): void {
   const slot = document.getElementById('map-slot');
   const card = document.getElementById('map-card');
   if (!slot || !card || slot.hidden) return;
-  const size = Math.floor(Math.min(slot.clientWidth, slot.clientHeight));
-  if (size < 80) return;
-  card.style.width = `${size}px`;
-  card.style.height = `${size}px`;
+  const aspect = deckAspect(deckShape(currentDeck()));
+  const slotWidth = slot.clientWidth;
+  const slotHeight = slot.clientHeight;
+  if (slotWidth < 80 || slotHeight < 80) return;
+  let width = slotWidth;
+  let height = width / aspect;
+  if (height > slotHeight) {
+    height = slotHeight;
+    width = height * aspect;
+  }
+  card.style.width = `${Math.floor(width)}px`;
+  card.style.height = `${Math.floor(height)}px`;
+  applyZoom();
+}
+
+function currentMapView(): MapView {
+  return deckViews.get(state.deckId) ?? fittedView();
+}
+
+function resetDeckView(deckId: string): void {
+  if (deckId) deckViews.set(deckId, fittedView());
+}
+
+function fractionFromClient(clientX: number, clientY: number): { x: number; y: number } | null {
+  const plot = document.getElementById('map-plot');
+  if (!plot) return null;
+  const rect = plot.getBoundingClientRect();
+  if (rect.width < 1 || rect.height < 1) return null;
+  return clientToFraction(clientX, clientY, rect, currentMapView());
+}
+
+function applyZoom(): void {
+  const plot = document.getElementById('map-plot');
+  const world = document.getElementById('map-world');
+  if (!plot || !world) return;
+  const view = currentMapView();
+  const width = plot.clientWidth;
+  const height = plot.clientHeight;
+  const tx = width / 2 - view.originX * width * view.scale;
+  const ty = height / 2 - view.originY * height * view.scale;
+  world.style.transform = `translate(${tx}px, ${ty}px) scale(${view.scale})`;
+  plot.dataset.zoom = view.scale.toFixed(2);
+  const module = currentModule();
+  const deck = currentDeck();
+  const count = module && deck ? itemsOn(module, deck.id).length : 0;
+  const crowded = count >= CROWDED_COUNT;
+  const screen = markerScreenScale(view.scale, crowded);
+  for (const marker of world.querySelectorAll<HTMLElement>('.marker')) {
+    const selected = marker.classList.contains('is-selected') || marker.classList.contains('is-highlight');
+    const lift = marker.classList.contains('is-dragging') ? 1.08 : 1;
+    marker.style.transform = `translate(-50%, -50%) scale(${(screen / view.scale) * lift})`;
+    marker.classList.toggle('is-label-hidden', hideMarkerLabel(view.scale, crowded, selected));
+  }
+  const fit = document.getElementById('fit-zoom');
+  if (fit) {
+    const zoomed = view.scale > 1.05;
+    fit.dataset.zoom = view.scale.toFixed(2);
+    fit.setAttribute('aria-label', zoomed ? `Fit map, now ${view.scale.toFixed(1)} times` : 'Fit map');
+  }
+}
+
+function bindMapGestures(): void {
+  const card = must('map-card');
+  const plot = must('map-plot');
+  const points = new Map<number, { x: number; y: number }>();
+  let pinch: { start: MapView; fraction: { x: number; y: number }; distance: number } | null = null;
+
+  const syncPoint = (ev: PointerEvent) => {
+    points.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+  };
+  const dropPoint = (id: number) => {
+    points.delete(id);
+    if (points.size < 2 && pinch) {
+      pinch = null;
+      state.pinching = false;
+      ignorePlaceUntil = Date.now() + 120;
+    }
+  };
+
+  card.addEventListener('pointerdown', (ev) => {
+    if (ev.pointerType === 'mouse' && ev.button !== 0) return;
+    syncPoint(ev);
+    if (points.size !== 2) return;
+    const [a, b] = [...points.values()];
+    const midX = (a.x + b.x) / 2;
+    const midY = (a.y + b.y) / 2;
+    const fraction = fractionFromClient(midX, midY) ?? { x: 0.5, y: 0.5 };
+    pinch = {
+      start: { ...currentMapView() },
+      fraction,
+      distance: Math.hypot(a.x - b.x, a.y - b.y),
+    };
+    state.pinching = true;
+    for (const cancel of cancelDrag) cancel();
+  }, { capture: true });
+
+  card.addEventListener('pointermove', (ev) => {
+    if (!points.has(ev.pointerId)) return;
+    syncPoint(ev);
+    if (!pinch || points.size < 2) return;
+    ev.preventDefault();
+    const [a, b] = [...points.values()];
+    const rect = plot.getBoundingClientRect();
+    const midX = (a.x + b.x) / 2;
+    const midY = (a.y + b.y) / 2;
+    const next = viewForPinch(
+      pinch.start,
+      pinch.fraction,
+      pinch.distance,
+      Math.hypot(a.x - b.x, a.y - b.y),
+      midX - rect.left,
+      midY - rect.top,
+      rect.width,
+      rect.height,
+    );
+    deckViews.set(state.deckId, next);
+    applyZoom();
+  }, { capture: true });
+
+  card.addEventListener('pointerup', (ev) => dropPoint(ev.pointerId), { capture: true });
+  card.addEventListener('pointercancel', (ev) => dropPoint(ev.pointerId), { capture: true });
+
+  plot.addEventListener('wheel', (ev) => {
+    ev.preventDefault();
+    const rect = plot.getBoundingClientRect();
+    const before = clientToFraction(ev.clientX, ev.clientY, rect, currentMapView());
+    const factor = ev.deltaY < 0 ? 1.12 : 1 / 1.12;
+    const scale = clamp(currentMapView().scale * factor, 1, 6);
+    deckViews.set(state.deckId, clampView({
+      scale,
+      originX: before.x - (ev.clientX - rect.left - rect.width / 2) / (rect.width * scale),
+      originY: before.y - (ev.clientY - rect.top - rect.height / 2) / (rect.height * scale),
+    }));
+    applyZoom();
+  }, { passive: false });
 }
 
 function toast(message: string): void {

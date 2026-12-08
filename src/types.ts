@@ -30,10 +30,25 @@ export function typeMeta(id: EquipmentType): TypeMeta {
   return EQUIPMENT_TYPES.find((type) => type.id === id) ?? EQUIPMENT_TYPES[8];
 }
 
+export type DeckShape = 'square' | 'wide' | 'tall';
+
 export interface Deck {
   id: string;
   name: string;
   order: number;
+  /** Missing on older saves. Treat that as square. */
+  shape?: DeckShape;
+}
+
+export function deckShape(deck: { shape?: string } | null | undefined): DeckShape {
+  return deck?.shape === 'wide' || deck?.shape === 'tall' ? deck.shape : 'square';
+}
+
+/** Width divided by height. Fractions still run 0–1 across each side. */
+export function deckAspect(shape: DeckShape): number {
+  if (shape === 'wide') return 2;
+  if (shape === 'tall') return 0.5;
+  return 1;
 }
 
 export interface Edges {

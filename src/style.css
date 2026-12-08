@@ -135,19 +135,47 @@ button:disabled { opacity: 0.38; cursor: default; }
   aspect-ratio: 1;
   max-height: 100%;
   background-color: #10151f;
-  background-image:
-    linear-gradient(to right, rgba(170, 186, 220, 0.16) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(170, 186, 220, 0.16) 1px, transparent 1px);
-  background-size: 12.5% 12.5%;
   border: 1px solid rgba(255, 255, 255, 0.16);
   border-radius: 22px;
   box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.35);
   overflow: hidden;
   user-select: none;
   -webkit-user-select: none;
+  touch-action: none;
 }
 .map-card.is-placing { box-shadow: inset 0 0 0 2px rgba(47, 107, 255, 0.85); }
-.map-plot { position: absolute; inset: 36px 30px; }
+.map-plot {
+  position: absolute;
+  inset: 36px 30px;
+  overflow: hidden;
+  touch-action: none;
+}
+.map-world {
+  position: absolute;
+  inset: 0;
+  transform-origin: 0 0;
+  background-image:
+    linear-gradient(to right, rgba(170, 186, 220, 0.16) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(170, 186, 220, 0.16) 1px, transparent 1px);
+  background-size: 12.5% 12.5%;
+  touch-action: none;
+}
+.fit-btn {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  z-index: 6;
+  min-width: 48px;
+  min-height: 36px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(16, 22, 36, 0.92);
+  color: white;
+  font-size: 13px;
+  font-weight: 800;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+}
 .map-empty {
   position: absolute;
   inset: 0;
@@ -217,7 +245,8 @@ button:disabled { opacity: 0.38; cursor: default; }
 .marker.shape-exchanger { width: 58px; height: 40px; }
 .marker.is-passthrough { z-index: 1; }
 .marker.is-selected { z-index: 4; }
-.marker.is-dragging { z-index: 5; transform: translate(-50%, -50%) scale(1.08); }
+.marker.is-dragging { z-index: 5; }
+.marker.is-label-hidden .marker-label { display: none; }
 .marker.is-pending { pointer-events: none; }
 .tile {
   width: 100%;
@@ -502,6 +531,7 @@ button:disabled { opacity: 0.38; cursor: default; }
   pointer-events: none;
 }
 .map-card.mini .map-plot { inset: 16px 14px; }
+.map-card.mini .map-world { background-size: 16.6% 16.6%; }
 .map-card.mini .edge { font-size: 6px; letter-spacing: 0.04em; padding: 1px 3px; }
 .map-card.mini .compass { font-size: 8px; top: 3px; right: 4px; }
 .map-card.mini .compass .arrow { border-left-width: 3px; border-right-width: 3px; border-bottom-width: 6px; }

@@ -7,6 +7,7 @@ import {
   uid,
   clamp,
   type Deck,
+  type DeckShape,
   type Edges,
   type Equipment,
   type Module,
@@ -177,11 +178,19 @@ function readDeck(value: unknown): Deck | null {
   if (!value || typeof value !== 'object') return null;
   const obj = value as Record<string, unknown>;
   if (typeof obj.id !== 'string' || !obj.id) return null;
-  return {
+  const deck: Deck = {
     id: obj.id,
     name: clip(obj.name, 60) || 'Deck',
     order: numberOr(obj.order, 0),
   };
+  const shape = readShape(obj.shape);
+  if (shape) deck.shape = shape;
+  return deck;
+}
+
+function readShape(value: unknown): DeckShape | undefined {
+  if (value === 'square' || value === 'wide' || value === 'tall') return value;
+  return undefined;
 }
 
 function readEquipment(value: unknown): Equipment | null {

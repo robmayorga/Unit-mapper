@@ -409,6 +409,8 @@ test('operator can map a unit, span decks, search, and round-trip a backup', asy
     await expect(marker(page, 'C-101')).toHaveCount(0);
 
     await page.getByRole('tab', { name: 'Deck 2 (Mezzanine)' }).click();
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(`Module 3 ${dot} Deck 2 (Mezzanine)`);
+    await page.waitForTimeout(300);
     await page.reload();
     await expect(page.getByRole('heading', { level: 1 })).toHaveText(`Module 3 ${dot} Deck 2 (Mezzanine)`);
     await expect(marker(page, 'ST-1')).toHaveCount(0);

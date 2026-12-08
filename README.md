@@ -31,6 +31,14 @@ Tap **+ Add equipment**, then tap the spot on the map. Type the tag, such as P-3
 
 Tap an icon to open its card. **Edit** changes the tag, type, description, or note. **Delete** asks you to confirm. Press and hold an icon, then drag, to move it. The spot is remembered as a fraction of the map, so it stays in the same place on a different screen size.
 
+Pinch with two fingers to zoom in, up to about six times, and slide those fingers to move around a crowded deck. **Fit** puts the whole deck back on the screen. A deck with many tags draws smaller icons and hides the names until you zoom in. The selected tag keeps its name. Taps, placing, and dragging still land on the same spot you see under your finger.
+
+In the module screen, each deck can be **Square**, **Wide**, or **Tall**. Wide is twice as wide as it is tall. Tall is twice as tall as it is wide. Equipment stays at the same fraction of the deck, so nothing jumps to a new place.
+
+## When the app updates
+
+Open the home-screen icon while you are online. Unit Mapper looks for a new version as it opens. If the screen still looks like the old one, close the app from the app switcher (swipe it away) and open the icon again. The next open uses the new version. Your tags, photos, and decks stay on the phone.
+
 ## Towers, columns, and stacks
 
 Some equipment passes through more than one deck. In the add or edit form, turn on **Spans decks** and pick the first and last deck, such as Grade through Deck 3.
