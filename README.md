@@ -73,7 +73,7 @@ Deleting a module removes its decks, tags, and photos from the phone. Deleting a
 
 This is a static site. Asset paths are relative, so a GitHub Pages project address such as `https://<user>.github.io/<repo>/` works without baking the repository name into the build.
 
-The workflow in `.github/workflows/pages.yml` builds the site and deploys it to GitHub Pages. In the GitHub repository, open Settings → Pages and set the source to **GitHub Actions**.
+The workflow in `.github/workflows/pages.yml` builds the site and deploys it to GitHub Pages. In the GitHub repository, open Settings → Pages and set the source to **GitHub Actions**. The published site is https://robmayorga.github.io/Unit-mapper/.
 
 ```bash
 npm install
